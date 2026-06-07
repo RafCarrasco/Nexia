@@ -20,7 +20,9 @@ export default function SetupForm({ userEmail }: { userEmail: string }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Erro ao criar firma");
+        const detail = data.detail ? ` — ${data.detail}` : "";
+        const code = data.code ? ` [${data.code}]` : "";
+        setError(`${data.error || "Erro ao criar firma"}${detail}${code}`);
         return;
       }
       router.push("/dashboard");

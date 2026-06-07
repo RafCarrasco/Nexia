@@ -85,10 +85,12 @@ alter table clients          enable row level security;
 alter table approval_requests enable row level security;
 alter table payment_items    enable row level security;
 
--- Profiles: cada user vê só o seu tenant
-create policy "profiles: tenant isolation"
+-- Profiles: user só lê/edita o próprio registro (evita recursão na RLS).
+-- A leitura cross-tenant de outros membros fica fora do escopo do MVP.
+create policy "profiles: own row"
   on profiles for all
-  using (tenant_id = (select tenant_id from profiles where id = auth.uid()));
+  using (id = auth.uid())
+  with check (id = auth.uid());
 
 -- Clients: tenant isolation
 create policy "clients: tenant isolation"

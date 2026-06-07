@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient as createSessionClient } from "@/lib/supabase/server";
 
 const SETUP_COOKIE = "nx_setup";
@@ -26,17 +25,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "name required" }, { status: 400 });
   }
 
-  // Service role bypass: precisamos criar tenant e atualizar profile do user atual
-  const cookieStore = await cookies();
-  const admin = createServerClient(
+  // Service role bypass: cliente admin sem cookies (RLS bypass)
+  const admin = createAdminClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    {
-      cookies: {
-        getAll() { return cookieStore.getAll(); },
-        setAll() {},
-      },
-    }
+    { auth: { persistSession: false, autoRefreshToken: false } }
   );
 
   // Idempotência: se já tem tenant_id, retorna sucesso imediato
@@ -60,6 +53,7 @@ export async function POST(req: Request) {
   const baseSlug = slugify(tenantName);
   let tenantId: string | null = null;
   let lastError: string | null = null;
+  let lastErrorCode: string | null = null;
   for (let i = 0; i < 5; i++) {
     const slug = i === 0 ? baseSlug : `${baseSlug}-${i + 1}`;
     const { data, error } = await admin
@@ -72,15 +66,17 @@ export async function POST(req: Request) {
       break;
     }
     lastError = error?.message ?? "unknown";
+    lastErrorCode = error?.code ?? null;
+    console.error("[/api/setup] insert tenant attempt", i, "slug=", slug, "error=", error);
     // Conflito em slug unique -> tenta próximo
-    if (!error?.message?.includes("duplicate")) {
+    if (!(error?.code === "23505" || error?.message?.toLowerCase().includes("duplicate"))) {
       break;
     }
   }
 
   if (!tenantId) {
     return NextResponse.json(
-      { error: "could not create tenant", detail: lastError },
+      { error: "could not create tenant", detail: lastError, code: lastErrorCode },
       { status: 409 }
     );
   }
@@ -100,8 +96,9 @@ export async function POST(req: Request) {
     );
 
   if (upsertError) {
+    console.error("[/api/setup] upsert profile error=", upsertError);
     return NextResponse.json(
-      { error: "could not link profile", detail: upsertError.message },
+      { error: "could not link profile", detail: upsertError.message, code: upsertError.code },
       { status: 500 }
     );
   }
